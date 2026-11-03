@@ -1,6 +1,6 @@
 {
   "name": "qq-bot-acp",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "Bridge QQ Bot messages to arbitrary ACP-compatible agents",
   "type": "module",
   "bin": {
