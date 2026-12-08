@@ -1,5 +1,9 @@
 export type QQChatType = "direct" | "group" | "channel";
 
+export function directConversationPrefix(accountId: string): string {
+  return `qqbot:${accountId}:direct:`;
+}
+
 export interface QQAttachment {
   contentType: string;
   url: string;

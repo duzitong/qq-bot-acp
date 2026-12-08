@@ -13,6 +13,7 @@ import {
   type QQSendTextInput,
   type QQUploadMediaInput,
 } from "../src/qq/api.js";
+import { sendProactiveText } from "../src/qq/proactive.js";
 import { QQSender } from "../src/qq/sender.js";
 import {
   renderLatexForQQ,
@@ -880,6 +881,40 @@ test("direct and group Markdown use QQ msg_type 2 payloads", () => {
       },
     );
   }
+});
+
+test("proactive QQ sends require a configured recipient and an acknowledged text-only request", async (t) => {
+  const config = createInitialConfig({
+    appId: "app",
+    clientSecretFile: "/unused/secret",
+    agentCommand: "unused",
+  });
+  const ownerId = "owner/openid";
+  config.access.admins = [ownerId];
+  const api = new QQApi("app", "secret");
+  const requests: { url: string; body: unknown }[] = [];
+  let result: Record<string, unknown> = { id: "proactive-message" };
+  t.mock.method(globalThis, "fetch", async (input: string, init?: RequestInit) => {
+    requests.push({ url: input, body: JSON.parse(String(init?.body)) });
+    return Response.json(input.endsWith("/getAppAccessToken")
+      ? { access_token: "token", expires_in: 7200 }
+      : result);
+  });
+
+  await assert.rejects(sendProactiveText(api, config, "other", "Reminder"), /configured administrator/);
+  await assert.rejects(sendProactiveText(api, config, ownerId, "  "), /1-1800 characters/);
+  await assert.rejects(sendProactiveText(api, config, ownerId, "x".repeat(1801)), /1-1800 characters/);
+  assert.equal(requests.length, 0);
+
+  await sendProactiveText(api, config, ownerId, " Daily reminder ");
+  assert.equal(requests.length, 2);
+  assert.deepEqual(requests[1], {
+    url: "https://api.sgroup.qq.com/v2/users/owner%2Fopenid/messages",
+    body: { msg_type: 0, content: "Daily reminder" },
+  });
+
+  result = { err_code: 40034100 };
+  await assert.rejects(sendProactiveText(api, config, ownerId, "Reminder"), /did not acknowledge/);
 });
 
 test("QQ stream request bodies and responses follow the official contract", () => {

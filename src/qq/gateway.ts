@@ -2,10 +2,11 @@ import fs from "node:fs/promises";
 import WebSocket from "ws";
 import { atomicWriteJson } from "../config/store.js";
 import { QQApi } from "./api.js";
-import type {
-  QQAttachment,
-  QQGatewayEvent,
-  QQInboundMessage,
+import {
+  directConversationPrefix,
+  type QQAttachment,
+  type QQGatewayEvent,
+  type QQInboundMessage,
 } from "./types.js";
 
 const INTENTS = (1 << 25) | (1 << 30) | (1 << 12);
@@ -248,7 +249,7 @@ function normalizeInbound(
     if (!senderId) return null;
     return {
       ...base,
-      conversationId: `qqbot:${accountId}:direct:${senderId}`,
+      conversationId: `${directConversationPrefix(accountId)}${senderId}`,
       chatType: "direct",
       senderId,
       targetId: senderId,
