@@ -11,6 +11,9 @@ import {
   prepareArtifact,
   type PreparedArtifact,
 } from "../src/artifacts/file.js";
+import { createInitialConfig } from "../src/config/schema.js";
+import { QQApi, type QQSendTextInput } from "../src/qq/api.js";
+import { bindProactiveTextSender } from "../src/qq/proactive.js";
 
 const PNG = Buffer.from(
   "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=",
@@ -194,6 +197,59 @@ test("HTTP MCP exposes explicit, token-isolated artifact delivery", async () => 
     await broker.stop();
     await fs.rm(parent, { recursive: true, force: true });
   }
+});
+
+test("QQ MCP binds proactive text to its administrator's private chat and checks revocation", async (t) => {
+  const config = createInitialConfig({
+    appId: "app",
+    clientSecretFile: "/unused/secret",
+    agentCommand: "unused",
+  });
+  config.access.admins = ["owner"];
+  const api = new QQApi("app", "secret");
+  const sent: QQSendTextInput[] = [];
+  t.mock.method(api, "sendText", async (input: QQSendTextInput) => {
+    sent.push(input);
+    return "proactive-message";
+  });
+  const broker = new ArtifactBroker(() => {});
+  await broker.start();
+  const transports: StreamableHTTPClientTransport[] = [];
+  t.after(async () => {
+    await Promise.all(transports.map((transport) => transport.close()));
+    await broker.stop();
+  });
+  const connectConversation = async (key: string) => {
+    const sender = bindProactiveTextSender(api, () => config, key);
+    const { client, transport } = await connect(broker.createSession(process.cwd(), sender));
+    transports.push(transport);
+    return client;
+  };
+  const owner = await connectConversation("qqbot:app:direct:owner");
+  assert.ok((await owner.listTools()).tools.some(({ name }) => name === "qq_send_message"));
+  for (const key of ["qqbot:app:direct:other", "qqbot:app:group:owner", "qqbot:other:direct:owner"]) {
+    const client = await connectConversation(key);
+    assert.deepEqual((await client.listTools()).tools.map(({ name }) => name), ["send_artifact"]);
+  }
+
+  const redirected = await owner.callTool({
+    name: "qq_send_message",
+    arguments: { text: "Reminder", targetId: "other" },
+  });
+  assert.equal(redirected.isError, true);
+  assert.equal(sent.length, 0);
+
+  const call = () => owner.callTool({ name: "qq_send_message", arguments: { text: "Reminder" } });
+  const delivered = await call();
+  assert.equal(delivered.isError, undefined);
+  assert.equal(sent[0]?.targetId, "owner");
+  assert.equal(sent[0]?.replyToId, undefined);
+
+  config.access.admins = [];
+  const revoked = await call();
+  assert.equal(revoked.isError, true);
+  assert.match(textResult(revoked), /configured administrator/);
+  assert.equal(sent.length, 1);
 });
 
 async function connect(session: ArtifactSession) {

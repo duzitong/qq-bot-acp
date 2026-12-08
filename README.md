@@ -244,6 +244,35 @@ the next available sequence, including any intervening artifacts. Group replies
 retain their five-reply budget; direct replies rely on QQ to enforce its actual
 quota. The configured ACP agent must advertise HTTP MCP support.
 
+## Proactive direct messages
+
+Send a plain-text message to an OpenID in this bot's `access.admins` without
+starting the bridge or an ACP session:
+
+```bash
+qq-bot-acp send --to "YOUR_ADMIN_OPENID" --text "Daily reminder"
+```
+
+Add `--instance NAME` if the bot uses a named instance. Use the OpenID returned
+by `/id` on that bot, and enable proactive messages from the bot in the QQ
+client. This does not reply to a prior message: it works with no recent QQ
+activity and does not change session state. The command exits nonzero if QQ
+doesn't acknowledge the send.
+
+For a fixed daily reminder, use the same OS user and bot configuration in
+crontab, with an absolute executable path and Node on cron's `PATH`:
+
+```cron
+0 9 * * * /absolute/path/to/qq-bot-acp send --to YOUR_ADMIN_OPENID --text "Daily reminder"
+```
+
+An ACP session in an administrator's private chat also gets
+`qq_send_message({ "text": "Reminder" })` on `qq-artifacts`. It sends immediately
+to that administrator only and cannot choose a recipient or schedule a
+message. Group, channel, and non-administrator sessions do not get the tool.
+Both entry points send one plain-text message (up to 1,800 characters) and
+leave ordinary, message-bound replies unchanged.
+
 ## ACP session configuration
 
 Session options belong to the current QQ conversation and configured agent:

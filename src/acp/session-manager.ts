@@ -5,6 +5,7 @@ import {
 } from "../artifacts/broker.js";
 import type { PreparedArtifact } from "../artifacts/file.js";
 import type { BotConfig } from "../config/schema.js";
+import type { ProactiveTextSender } from "../qq/proactive.js";
 import { findSessionOption, SessionStateStore } from "./state.js";
 import {
   startAgent,
@@ -41,6 +42,7 @@ export class SessionManager {
     private readonly state: SessionStateStore,
     private readonly artifactBroker: ArtifactBroker,
     private readonly log: (message: string) => void,
+    private readonly proactiveSenderFor?: (key: string) => ProactiveTextSender | undefined,
   ) {}
 
   start(): void {
@@ -187,7 +189,10 @@ export class SessionManager {
       await this.evictOldest();
     }
     const persistedSessionId = await this.state.getSessionId(key, this.config.agent);
-    const artifacts = this.artifactBroker.createSession(this.config.agent.cwd);
+    const artifacts = this.artifactBroker.createSession(
+      this.config.agent.cwd,
+      this.proactiveSenderFor?.(key),
+    );
     let agent: AgentConnection;
     try {
       agent = await startAgent(this.config.agent, {

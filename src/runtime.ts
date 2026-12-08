@@ -1,4 +1,3 @@
-import fs from "node:fs/promises";
 import { smokeTestAgent } from "./acp/process.js";
 import { SessionManager } from "./acp/session-manager.js";
 import { SessionStateStore } from "./acp/state.js";
@@ -8,6 +7,7 @@ import type { BotConfig } from "./config/schema.js";
 import { ConfigStore } from "./config/store.js";
 import { QQApi } from "./qq/api.js";
 import { QQGateway } from "./qq/gateway.js";
+import { bindProactiveTextSender } from "./qq/proactive.js";
 import { QQSender } from "./qq/sender.js";
 
 export class BotRuntime {
@@ -22,14 +22,16 @@ export class BotRuntime {
     private readonly artifacts: ArtifactBroker,
     private readonly log: (message: string) => void,
   ) {
+    let controller!: BotController;
+    const getConfig = () => controller.getConfig();
     this.sessions = new SessionManager(
       config,
       new SessionStateStore(store.paths.sessions),
       artifacts,
       log,
+      (key) => bindProactiveTextSender(api, getConfig, key),
     );
-    let controller!: BotController;
-    const sender = new QQSender(api, () => controller.getConfig(), log);
+    const sender = new QQSender(api, getConfig, log);
     controller = new BotController(config, store, this.sessions, sender, log);
     this.controller = controller;
     this.gateway = new QQGateway(
@@ -45,9 +47,7 @@ export class BotRuntime {
     store: ConfigStore,
     log: (message: string) => void,
   ): Promise<BotRuntime> {
-    const secret = (await fs.readFile(config.qq.clientSecretFile, "utf8")).trim();
-    if (!secret) throw new Error(`QQ client secret file is empty: ${config.qq.clientSecretFile}`);
-    const api = new QQApi(config.qq.appId, secret);
+    const api = await QQApi.fromConfig(config.qq);
     await api.getAccessToken();
     const artifacts = new ArtifactBroker(log);
     await artifacts.start();

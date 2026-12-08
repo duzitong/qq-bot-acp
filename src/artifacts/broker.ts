@@ -4,6 +4,7 @@ import type * as acp from "@agentclientprotocol/sdk";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js";
 import { z } from "zod";
+import { proactiveTextSchema, type ProactiveTextSender } from "../qq/proactive.js";
 import { prepareArtifact, type PreparedArtifact } from "./file.js";
 
 const REQUEST_PATH = "/mcp";
@@ -28,6 +29,7 @@ export interface ArtifactSession {
 interface SessionRegistration {
   cwd: string;
   handler?: ArtifactDeliveryHandler;
+  sendProactiveText?: ProactiveTextSender;
 }
 
 export class ArtifactBroker {
@@ -83,10 +85,10 @@ export class ArtifactBroker {
     });
   }
 
-  createSession(cwd: string): ArtifactSession {
+  createSession(cwd: string, sendProactiveText?: ProactiveTextSender): ArtifactSession {
     if (!this.endpoint) throw new Error("Artifact MCP server is not running");
     const token = crypto.randomBytes(32).toString("hex");
-    const registration: SessionRegistration = { cwd };
+    const registration: SessionRegistration = { cwd, sendProactiveText };
     this.sessions.set(token, registration);
     let disposed = false;
 
@@ -213,6 +215,31 @@ function createArtifactMcpServer(
       }
     },
   );
+  const sendProactiveText = registration.sendProactiveText;
+  if (sendProactiveText) {
+    server.registerTool(
+      "qq_send_message",
+      {
+        title: "Send a proactive QQ direct message",
+        description:
+          "Send a separate plain-text message now to the administrator in this QQ private chat. " +
+          "Use only when the user asks for a separate notification, not for normal replies or scheduling.",
+        inputSchema: z.strictObject({ text: proactiveTextSchema }),
+        annotations: {
+          readOnlyHint: false,
+          destructiveHint: false,
+          idempotentHint: false,
+          openWorldHint: true,
+        },
+      },
+      async ({ text }) => {
+        await sendProactiveText(text);
+        return {
+          content: [{ type: "text" as const, text: "Sent a separate QQ direct message." }],
+        };
+      },
+    );
+  }
   return server;
 }
 

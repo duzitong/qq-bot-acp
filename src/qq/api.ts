@@ -1,9 +1,14 @@
+import fs from "node:fs/promises";
+import type { BotConfig } from "../config/schema.js";
+
 const TOKEN_URL = "https://bots.qq.com/app/getAppAccessToken";
 const API_BASE_URL = "https://api.sgroup.qq.com";
 
 interface TokenResponse {
   access_token?: string;
   expires_in?: number | string;
+  code?: number;
+  err_code?: number;
 }
 
 interface GatewayResponse {
@@ -17,6 +22,7 @@ export interface QQSendTextInput {
   replyToId?: string;
   sequence?: number;
   markdown?: boolean;
+  signal?: AbortSignal;
 }
 
 export type QQMediaFileType = 1 | 2 | 3 | 4;
@@ -63,12 +69,20 @@ export class QQApi {
     private readonly clientSecret: string,
   ) {}
 
-  async getAccessToken(force = false): Promise<string> {
+  static async fromConfig(config: BotConfig["qq"]): Promise<QQApi> {
+    const secret = (await fs.readFile(config.clientSecretFile, "utf8")).trim();
+    if (!secret) throw new Error(`QQ client secret file is empty: ${config.clientSecretFile}`);
+    return new QQApi(config.appId, secret);
+  }
+
+  async getAccessToken(force = false, signal?: AbortSignal): Promise<string> {
+    signal?.throwIfAborted();
     if (!force && this.accessToken && Date.now() < this.tokenExpiresAt - 60_000) {
       return this.accessToken;
     }
     const response = await fetch(TOKEN_URL, {
       method: "POST",
+      signal,
       headers: { "content-type": "application/json" },
       body: JSON.stringify({
         appId: this.appId,
@@ -77,7 +91,10 @@ export class QQApi {
     });
     const body = (await response.json()) as TokenResponse;
     if (!response.ok || !body.access_token) {
-      throw new Error(`QQ authentication failed (${response.status}): ${JSON.stringify(body)}`);
+      const code = body.code ?? body.err_code;
+      throw new Error(
+        `QQ authentication failed (${response.status}${typeof code === "number" ? `; code ${code}` : ""})`,
+      );
     }
     const expiresIn = Number(body.expires_in ?? 7200);
     this.accessToken = body.access_token;
@@ -104,8 +121,10 @@ export class QQApi {
       method: "POST",
       headers: { "content-type": "application/json" },
       body: JSON.stringify(body),
+      signal: input.signal,
     });
     const result = (await response.json().catch(() => ({}))) as { id?: string; message?: string };
+    input.signal?.throwIfAborted();
     if (!response.ok) {
       throw new Error(`QQ send failed (${response.status}): ${JSON.stringify(result)}`);
     }
@@ -176,7 +195,8 @@ export class QQApi {
   }
 
   private async request(endpoint: string, init: RequestInit, retry = true): Promise<Response> {
-    const token = await this.getAccessToken();
+    const signal = init.signal ?? undefined;
+    const token = await this.getAccessToken(false, signal);
     const response = await fetch(`${API_BASE_URL}${endpoint}`, {
       ...init,
       headers: {
@@ -186,7 +206,7 @@ export class QQApi {
       },
     });
     if (response.status === 401 && retry) {
-      await this.getAccessToken(true);
+      await this.getAccessToken(true, signal);
       return this.request(endpoint, init, false);
     }
     return response;
@@ -197,20 +217,21 @@ export function buildTextMessageBody(input: QQSendTextInput): Record<string, unk
   if (input.chatType === "channel") {
     return { content: input.text, msg_id: input.replyToId };
   }
+  const reply = input.replyToId === undefined
+    ? {}
+    : { msg_id: input.replyToId, msg_seq: input.sequence ?? 1 };
   if (input.markdown) {
     return {
       msg_type: 2,
       markdown: { content: input.text },
-      msg_id: input.replyToId,
-      msg_seq: input.sequence ?? 1,
+      ...reply,
     };
   }
 
   return {
     content: input.text,
     msg_type: 0,
-    msg_id: input.replyToId,
-    msg_seq: input.sequence ?? 1,
+    ...reply,
   };
 }
 

@@ -5,9 +5,11 @@ import { BotRuntime } from "../src/runtime.js";
 import { resolveBotPaths } from "../src/config/paths.js";
 import { ConfigStore } from "../src/config/store.js";
 import { createInitialConfig } from "../src/config/schema.js";
+import { QQApi } from "../src/qq/api.js";
+import { sendProactiveText } from "../src/qq/proactive.js";
 
 interface CliOptions {
-  command: "start" | "init" | "help";
+  command: "start" | "init" | "help" | "send";
   instance?: string;
   appId?: string;
   clientSecretFile?: string;
@@ -15,6 +17,8 @@ interface CliOptions {
   agentArgs: string[];
   cwd?: string;
   admins: string[];
+  targetId?: string;
+  text?: string;
 }
 
 async function main(): Promise<void> {
@@ -42,6 +46,17 @@ async function main(): Promise<void> {
     });
     await store.initialize(config);
     console.log(`Created ${paths.config}`);
+    return;
+  }
+
+  if (options.command === "send") {
+    if (!options.targetId || options.text === undefined) {
+      throw new Error("send requires --to ADMIN_OPENID and --text TEXT");
+    }
+    const config = await store.read();
+    const api = await QQApi.fromConfig(config.qq);
+    await sendProactiveText(api, config, options.targetId, options.text);
+    console.log("Sent a QQ direct message.");
     return;
   }
 
@@ -82,8 +97,8 @@ function parseArgs(args: string[]): CliOptions {
     admins: [],
   };
   let index = 0;
-  if (args[0] === "init") {
-    options.command = "init";
+  if (args[0] === "init" || args[0] === "send") {
+    options.command = args[0];
     index++;
   } else if (args[0] === "start") {
     index++;
@@ -96,10 +111,17 @@ function parseArgs(args: string[]): CliOptions {
     const flag = args[index++];
     const value = args[index++];
     if (!value) throw new Error(`Missing value for ${flag}`);
+    if (flag === "--instance") {
+      options.instance = value;
+      continue;
+    }
+    if (options.command === "send") {
+      if (flag === "--to") options.targetId = value;
+      else if (flag === "--text") options.text = value;
+      else throw new Error(`Unknown send option: ${flag}`);
+      continue;
+    }
     switch (flag) {
-      case "--instance":
-        options.instance = value;
-        break;
       case "--app-id":
         options.appId = value;
         break;
@@ -134,6 +156,9 @@ Initialize:
 
 Start:
   qq-bot-acp [start] [--instance NAME] [--admin-openid OPENID]
+
+Send a proactive private message without starting the bot or agent:
+  qq-bot-acp send --to ADMIN_OPENID --text TEXT [--instance NAME]
 
 --admin-openid is accepted only while the persisted administrator list is empty.
 After startup, use /id privately to discover your bot-scoped OpenID.`);
